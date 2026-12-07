@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 源码 | [`padavanonly/immortalwrt-mt798x-24.10`](https://github.com/padavanonly/immortalwrt-mt798x-24.10) @ `mt798x-mt799x-6.6-mtwifi` |
+| 源码 | [`padavanonly/immortalwrt-mt798x-6.6`](https://github.com/padavanonly/immortalwrt-mt798x-6.6) @ `mt798x-mt799x-6.6-mtwifi` |
 | 基础配置 | 上游 `defconfig/mt7987_mt7992.config` + 本仓库 `h5000m.extra.config` + `scripts/local-build.sh` 里的功能开关 |
 | 内核 | Linux 6.6 |
 | Wi-Fi 驱动 | **MediaTek 闭源 mtwifi**（`kmod-mt_wifi7` / `kmod-mt_hwifi` / `kmod-mt7992`），不是开源 mt76 |

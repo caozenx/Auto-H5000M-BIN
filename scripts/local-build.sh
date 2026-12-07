@@ -2,7 +2,7 @@
 set -Euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_URL="${REPO_URL:-https://github.com/padavanonly/immortalwrt-mt798x-24.10}"
+REPO_URL="${REPO_URL:-https://github.com/padavanonly/immortalwrt-mt798x-6.6}"
 REPO_BRANCH="${REPO_BRANCH:-mt798x-mt799x-6.6-mtwifi}"
 CONFIG_URL="${CONFIG_URL:-https://raw.githubusercontent.com/padavanonly/immortalwrt-mt798x-6.6/refs/heads/mt798x-mt799x-6.6-mtwifi/defconfig/mt7987_mt7992.config}"
 SOURCE_DIR="${SOURCE_DIR:-immortalwrt}"
@@ -1256,8 +1256,9 @@ apply_package_fixes() {
   fi
   if [ ! -d "package/mtk/applications/luci-app-Airpifanctrl" ]; then
     rm -rf /tmp/luci-app-Airpifanctrl
-    # Airpifanctrl lived in the older padavanonly/immortalwrt-mt798x-6.6
-    # branch; fetch that repo and copy the application subdir.
+    # Safety net only: padavanonly/immortalwrt-mt798x-24.10 was renamed to
+    # immortalwrt-mt798x-6.6, so this is the same repo/branch as REPO_URL and
+    # normally already ships Airpifanctrl. Kept in case REPO_URL is overridden.
     git_clone_retry https://github.com/padavanonly/immortalwrt-mt798x-6.6.git mt798x-mt799x-6.6-mtwifi /tmp/luci-app-Airpifanctrl 1 || \
       log "WARNING: failed to clone luci-app-Airpifanctrl; LuCI fan control panel will be missing"
     if [ -d "/tmp/luci-app-Airpifanctrl/package/mtk/applications/luci-app-Airpifanctrl" ]; then
