@@ -9,7 +9,7 @@
 | 源码 | [`padavanonly/immortalwrt-mt798x-6.6`](https://github.com/padavanonly/immortalwrt-mt798x-6.6) @ `mt798x-mt799x-6.6-mtwifi` |
 | 基础配置 | 上游 `defconfig/mt7987_mt7992.config` + 本仓库 `h5000m.extra.config` + `scripts/local-build.sh` 里的功能开关 |
 | 内核 | Linux 6.6 |
-| Wi-Fi 驱动 | **MediaTek 闭源 mtwifi**（`kmod-mt_wifi7` / `kmod-mt_hwifi` / `kmod-mt7992`），不是开源 mt76 |
+| Wi-Fi 驱动 | **MediaTek 闭源 mtwifi**（`kmod-mt_wifi7` / `kmod-mt_hwifi` / `kmod-mt7992`），不是开源 mt76。芯片固件默认用 SDK 自带版本，见 [Wi-Fi 驱动与芯片固件](#wi-fi-驱动与芯片固件) |
 | 默认地址 | `192.168.100.1`（可用 `LAN_IP` 修改） |
 | 默认账号 | `root` / `admin`（上游默认，刷机后请立即修改） |
 | 自动构建 | 每周一 00:00（北京时间）；也可在 Actions 页面手动触发 |
@@ -253,6 +253,63 @@ PROFILE_SET=full bash scripts/coverage-test.sh
 
 ---
 
+## Wi-Fi 驱动与芯片固件
+
+H5000M 的 Wi-Fi 由两部分组成，运行在不同的处理器上，各自单独更新：
+
+| | 闭源驱动（mtwifi） | Wi-Fi 芯片固件 |
+| --- | --- | --- |
+| 包 / 文件 | `kmod-mt_wifi7`、`kmod-mt_hwifi`、`kmod-mt_wifi_cmn`、`kmod-mt7992`、`kmod-warp`（WED） | `/lib/firmware/WIFI_*MT7992*.bin`（随 `kmod-mt_hwifi` 安装） |
+| 运行在 | 主 CPU（MT7987A 的 ARM 核），是 Linux 内核模块 | MT7992 芯片内部的 MCU，开机时由驱动加载 |
+| 负责 | 创建 `ra0` / `rai0`，读取 `/etc/wireless/mediatek/*.dat`；WPA 握手、关联、漫游、MLO 策略；与内核网络栈收发数据；WED（`warp`）；向 LuCI / iwinfo 汇报状态 | **WM**：芯片总调度、执行驱动命令；**WA**：数据通路辅助（聚合、调度）；**DSP / PHY**：射频、校准、功率；**ROM patch**：修补芯片 ROM。负责微秒级的收发、重传、速率自适应、OFDMA / MU-MIMO 和省电 |
+| 出问题时 | 连不上、配置不生效、LuCI 显示不对、内核报错、重载卡死 | 信号 / 速率 / 延迟差，个别终端不兼容，长时间运行后掉速或断流，dmesg 里出现 `WM restart` / `SER` |
+| 源码 | 有。上游 `package/mtk/drivers/` 下是完整 C 源码（约 900 个 `.c`），可以编译、打补丁 | **没有**。MTK 编好的二进制，只能原样放进固件 |
+
+驱动和固件通过一套命令接口通信，两者版本要配套；版本相差太大时，固件可能加载失败或部分功能异常。
+
+### 为什么有源码还叫"闭源"
+
+"闭源"指的是授权。驱动源文件头写明这是 MediaTek 的机密资料，禁止复制、修改、使用或泄露：MTK 只在签保密协议（NDA）的前提下把 SDK 交给路由器厂商。padavanonly 仓库里的代码是从这类 SDK 流传出来、由社区适配 ImmortalWrt 的，没有 GPL 之类的开源授权，MTK 也不接受外部修改、不对外发布更新。所以：
+
+- 社区能修小问题（编译警告、速率显示、日志级别），但拿不到 MTK 内部的新版本，上游驱动 `PKG_VERSION` 一直是 `TEST`
+- 芯片固件连流出的源码都没有，固件里的问题社区修不了，只能换一版 MTK 的固件试
+- 开源 mt76 驱动同样要加载 MTK 的二进制固件（linux-firmware 的 `mt7992_*.bin`），固件这一层开源方案也一样不开源
+
+### 当前版本（2026-12-08 查）
+
+上游分支 `mt798x-mt799x-6.6-mtwifi` 自 2026-07-23 起没有新提交，驱动最后一次修改是 2026-06-04。
+
+**芯片固件**：上游 defconfig 和本仓库都**没有**打开 `CONFIG_MTK_HWIFI_FW_BE5040`，所以编出来的固件用 SDK 自带的默认版本。上游另外提供了几版可选的 BE5040（H5000M 的 SKU）固件，放在 `package/mtk/drivers/mt_hwifi/files/`。MTK 不公开这些固件的更新说明，下表只是从文件末尾的版本字符串读出的编译日期和 MTK 内部分支名：
+
+| 固件 | 编译日期 | MTK 内部分支 | 说明 |
+| --- | --- | --- | --- |
+| 实测机器上的版本（第三方 2025-12 编译的固件） | 2024-08-05 | `neptune-trunk … MT7992_MT7988_BE5000` | 开发主干，标的是 MT7988 平台。dmesg：`WM - FW ver: ____00000, build date: 20240805125012` |
+| `BE5040-20250423` | 2025-04-23 | `neptune-customer-filogic_an7563_mt7992 … BE5040` | **给 Airoha AN7563 平台的客户定制版，不建议用**。但它是打开 `MTK_HWIFI_FW_BE5040` 后的默认选项 |
+| `BE5040-20251225` | 2025-12-25 | `neptune-main-mt7992-2348 … BE5000` | 主开发分支 |
+| `BE5040-20260310` | 2026-03-10 | `neptune-mp-mt7992-2348-2607-6.0 … BE5000` | `mp` 一般指量产发布分支，版本 6.0。**如果要换，选这一版** |
+
+想试新固件的两种方式（都**未实机验证**）：
+
+| 方式 | 做法 | 回退 |
+| --- | --- | --- |
+| 编进固件 | 配置里加 `CONFIG_MTK_HWIFI_FW_BE5040=y` 和 `CONFIG_MTK_HWIFI_FW_BE5040_20260310=y`（必须同时指定版本，否则装的是 20250423） | 刷回旧的 sysupgrade |
+| 在路由器上直接替换 | 把 `BE5040-20260310/` 里的 5 个 `.bin` 复制到 `/lib/firmware/`（写进 overlay）后重启 | 删掉这几个文件再重启，恢复原版 |
+
+固件只影响 Wi-Fi 芯片：最坏情况是 Wi-Fi 起不来或不稳定，有线、5G 和系统本身不受影响，变砖风险很低。上游没有任何 defconfig 默认启用这些固件，也没有 H5000M 使用这些固件的公开验证报告。
+
+### 已知问题出在哪一层
+
+以下是根据问题所在的层推断的，**未经验证**；换固件后可以按[已知问题](#已知问题)里的复现方法逐项复测：
+
+| 问题 | 主要所在层 | 换新固件修好的可能 |
+| --- | --- | --- |
+| HNAT 开启时 Wi-Fi 连接中途卡死 | 内核 HNAT / PPE，以及 WED 路径（`warp` 驱动和 WED 自己的 WO 固件），不在 Wi-Fi 芯片固件里 | 低 |
+| `sae-mixed` 下组播 / 广播全丢 | 握手在驱动里，组播密钥（GTK）装进芯片后由固件加密发送，两边都有可能 | 中 |
+| 发往 Mac 的 WMM UP 2（DSCP 16–23）帧全丢 | BK 队列的调度和发送主要在固件，驱动只做 DSCP 到优先级的映射 | 中 |
+| 无参数 `wifi` 切换加密时卡死 | 驱动的重载流程 | 低 |
+
+---
+
 ## 已知问题
 
 | 问题 | 说明 / 规避 |
@@ -261,7 +318,7 @@ PROFILE_SET=full bash scripts/coverage-test.sh
 | **改 Wi-Fi 不要用无参数 `wifi`** | 两个频段整体重启时切换加密方式，曾导致驱动卡死、全网断网，只能断电恢复。请在 LuCI 里改，或 `uci commit wireless; wifi reload`（只重载改动的射频） |
 | Apple Mac 收不到 WMM UP 2 帧 | DSCP 16–23（CS2 / AF21–23）发往 Mac 的帧全部丢失；dropbear 的 SSH 用 AF21，所以 Mac 直连路由器 SSH 会超时。原因在闭源驱动内，未解决。规避：经有线主机跳板，或在路由器上把发往 Wi-Fi 的 DSCP 16–23 改写为 0 |
 | **MediaTek HNAT 让 Wi-Fi 连接中途卡死** | 部分下行硬件转发条目写错，表现为"首次打开慢 / 失败，刷新就好"。默认 `ENABLE_HNAT=false`，详见 [HNAT 已知问题](#hnat--wed-已知问题连接中途卡死) |
-| 闭源驱动 | 驱动与芯片固件随上游 padavanonly 更新；Wi-Fi 相关问题只能等上游或换开源 mt76（主线 OpenWrt 已支持 H5000M，但目前有 Wi-Fi NAT 吞吐偏低的报告） |
+| 闭源驱动 | 驱动与芯片固件随上游 padavanonly 更新；Wi-Fi 相关问题只能等上游、换一版芯片固件试，或换开源 mt76（主线 OpenWrt 已支持 H5000M，但目前有 Wi-Fi NAT 吞吐偏低的报告）。两者的区别和可选固件见 [Wi-Fi 驱动与芯片固件](#wi-fi-驱动与芯片固件) |
 | 默认 UPnP 开启 | WAN 有公网 IP 时注意；不需要可用 `ENABLE_UPNP=false` |
 
 ---
