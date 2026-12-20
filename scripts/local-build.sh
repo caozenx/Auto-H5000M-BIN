@@ -801,6 +801,73 @@ patch_mtwifi7_sta_mgmt_assoc_hostapd_guard() {
   log "WARNING: $f is missing the APCLI_CFG80211_SUPPORT guard; AP-only build may fail"
 }
 
+# Check that every hunk in a unified diff has exactly the line counts its
+# "@@ -a,b +c,d @@" header promises (an empty line counts as context, as
+# GNU patch reads it), and that no context/added/removed line is left over
+# after a hunk ends (what a stray line inside a hunk causes). Prints the
+# first bad hunk and returns 1.
+patch_hunks_consistent() {
+  awk '
+    function leftover(line) {
+      return (line ~ /^[ +-]/ && line !~ /^(--- |\+\+\+ )/)
+    }
+    function flush() {
+      if (in_hunk && (old_left != 0 || new_left != 0)) {
+        printf "hunk at line %d: header %s leaves old=%d new=%d unmatched\n", hunk_line, hdr, old_left, new_left
+        bad = 1; exit 1
+      }
+      in_hunk = 0
+    }
+    /^@@ / {
+      flush()
+      hdr = $2 " " $3; hunk_line = NR
+      split(substr($2, 2), o, ","); split(substr($3, 2), n, ",")
+      old_left = (o[2] == "" ? 1 : o[2]); new_left = (n[2] == "" ? 1 : n[2])
+      in_hunk = 1; next
+    }
+    in_hunk {
+      if (old_left == 0 && new_left == 0) {
+        in_hunk = 0
+        if (leftover($0)) {
+          printf "hunk at line %d: header %s ends before diff line %d\n", hunk_line, hdr, NR
+          bad = 1; exit 1
+        }
+        next
+      }
+      c = substr($0, 1, 1)
+      if (c == " " || $0 == "") { old_left--; new_left-- }
+      else if (c == "-") old_left--
+      else if (c == "+") new_left--
+      else if (c == "\\") { }
+      else { flush() }
+      if (old_left < 0 || new_left < 0) {
+        printf "hunk at line %d: header %s overrun at line %d\n", hunk_line, hdr, NR
+        bad = 1; exit 1
+      }
+    }
+    END { if (!bad) flush(); exit bad }
+  ' "$1"
+}
+
+# Upstream commit 60d2c1ed1 (2026-12-11, "Fix indentation in ext-hnat patch")
+# moved sent_ppd's reset into the per-packet RX loop but left a completely
+# empty line inside hunk #6 of 9996-ext-hnat.patch. patch(1) reads it as an
+# extra blank context line, so the hunk no longer matches mtk_eth_soc.c and
+# no longer matches its own @@ header: "Hunk #6 FAILED at 2488" during kernel
+# prepare. Drop that stray line; no-op once upstream fixes it.
+patch_mtk_ext_hnat_stray_blank_line() {
+  local f="target/linux/mediatek/patches-6.6/9996-ext-hnat.patch"
+  [ -f "$f" ] || return 0
+
+  if perl -0777 -ne 'exit(/^ \n\n\+\t\tsent_ppd = 0;/m ? 0 : 1)' "$f"; then
+    log "Removing stray blank line from upstream 9996-ext-hnat.patch (hunk #6)"
+    perl -0777 -pi -e 's/^ \n\n(\+\t\tsent_ppd = 0;)/ \n$1/m' "$f"
+  fi
+
+  local err
+  err="$(patch_hunks_consistent "$f")" || die "Malformed upstream $f: $err"
+}
+
 patch_mtk_wifi_utility_rbus_for_h5000m() {
   local rbus_patch="target/linux/mediatek/patches-6.6/0101-add-mtk-wifi-utility-rbus.patch"
   [ -f "$rbus_patch" ] || return 0
@@ -1125,6 +1192,7 @@ apply_package_fixes() {
   patch_mtwifi_apcli_bssid_budget
   verify_mtwifi_patch
   patch_mtk_hnat_local_dest
+  patch_mtk_ext_hnat_stray_blank_line
   set_default_lan_ip
   apply_hnat_default
   patch_mtwifi7_sta_mgmt_assoc_hostapd_guard
