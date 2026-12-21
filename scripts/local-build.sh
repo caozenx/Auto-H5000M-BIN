@@ -850,22 +850,48 @@ patch_hunks_consistent() {
 }
 
 # Upstream commit 60d2c1ed1 (2026-12-11, "Fix indentation in ext-hnat patch")
-# moved sent_ppd's reset into the per-packet RX loop but left a completely
-# empty line inside hunk #6 of 9996-ext-hnat.patch. patch(1) reads it as an
-# extra blank context line, so the hunk no longer matches mtk_eth_soc.c and
-# no longer matches its own @@ header: "Hunk #6 FAILED at 2488" during kernel
-# prepare. Drop that stray line; no-op once upstream fixes it.
-patch_mtk_ext_hnat_stray_blank_line() {
-  local f="target/linux/mediatek/patches-6.6/9996-ext-hnat.patch"
-  [ -f "$f" ] || return 0
+# moved sent_ppd's reset into the per-packet RX loop of mtk_poll_rx() (the
+# same bug as upstream PR #440 on openwrt-24.10-6.6) and broke two patches:
+#  1. 9996-ext-hnat.patch hunk #6 got a completely empty line, which patch(1)
+#     reads as an extra blank context line: "Hunk #6 FAILED at 2488".
+#  2. 9998-dsa.patch hunk #2 still expects 9996's old output (no
+#     "sent_ppd = 0;", a whitespace-only line after the "if"):
+#     "Hunk #2 FAILED at 2490".
+# Fix both so the series applies and the only change from the last working
+# build (2026-12-07) is that one "sent_ppd = 0;" line; checked by applying
+# every generic + mediatek patch to a pristine linux-6.6.94. Each step is a
+# no-op once upstream fixes the corresponding patch.
+patch_mtk_ext_hnat_sent_ppd_reset() {
+  local p9996="target/linux/mediatek/patches-6.6/9996-ext-hnat.patch"
+  local p9998="target/linux/mediatek/patches-6.6/9998-dsa.patch"
+  [ -f "$p9996" ] || return 0
 
-  if perl -0777 -ne 'exit(/^ \n\n\+\t\tsent_ppd = 0;/m ? 0 : 1)' "$f"; then
+  if perl -0777 -ne 'exit(/^ \n\n\+\t\tsent_ppd = 0;/m ? 0 : 1)' "$p9996"; then
     log "Removing stray blank line from upstream 9996-ext-hnat.patch (hunk #6)"
-    perl -0777 -pi -e 's/^ \n\n(\+\t\tsent_ppd = 0;)/ \n$1/m' "$f"
+    perl -0777 -pi -e 's/^ \n\n(\+\t\tsent_ppd = 0;)/ \n$1/m' "$p9996"
   fi
 
   local err
-  err="$(patch_hunks_consistent "$f")" || die "Malformed upstream $f: $err"
+  err="$(patch_hunks_consistent "$p9996")" || die "Malformed upstream $p9996: $err"
+
+  # 9998 only needs rebasing when 9996 adds the per-packet reset.
+  grep -q $'^+\t\tsent_ppd = 0;$' "$p9996" || return 0
+  [ -f "$p9998" ] || return 0
+
+  if perl -0777 -ne 'exit(/^-\t\t\t\n-\t\t\{\n-\t\t\tmac = 1;\n/m ? 0 : 1)' "$p9998"; then
+    log "Rebasing upstream 9998-dsa.patch hunk #2 onto the new 9996-ext-hnat.patch"
+    perl -0777 -pi -e '
+      if (s/^\@\@ -2489,11 \+2490,11 \@\@( static int mtk_poll_rx[^\n]*)\n \t\t\}\n \n( \t\tif \( \(mac == 4\)[^\n]*)\n-\t\t\t\n-\t\t\{\n-\t\t\tmac = 1;\n/\@\@ -2490,10 +2491,11 \@\@$1\n \n \t\tsent_ppd = 0;\n$2\n-\t\t{\n-\t\t\tmac = 1;\n/m) {
+        s/^\@\@ -2656,9 \+2657,9 \@\@/\@\@ -2656,9 +2658,9 \@\@/m or die "9998 hunk #3 header not found\n";
+      } else {
+        die "9998 hunk #2 layout changed\n";
+      }
+    ' "$p9998" || die "Unable to rebase $p9998 onto the new $p9996"
+  fi
+
+  grep -q $'^ \t\tsent_ppd = 0;$' "$p9998" || \
+    die "$p9998 does not match the new $p9996 (upstream changed both?)"
+  err="$(patch_hunks_consistent "$p9998")" || die "Malformed $p9998: $err"
 }
 
 patch_mtk_wifi_utility_rbus_for_h5000m() {
@@ -1192,7 +1218,7 @@ apply_package_fixes() {
   patch_mtwifi_apcli_bssid_budget
   verify_mtwifi_patch
   patch_mtk_hnat_local_dest
-  patch_mtk_ext_hnat_stray_blank_line
+  patch_mtk_ext_hnat_sent_ppd_reset
   set_default_lan_ip
   apply_hnat_default
   patch_mtwifi7_sta_mgmt_assoc_hostapd_guard
